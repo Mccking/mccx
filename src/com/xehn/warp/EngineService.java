@@ -75,6 +75,8 @@ public final class EngineService extends VpnService {
     public static volatile long uptimeMs;
     /** The engine decided the session is dead and wants a reconnect. */
     public static volatile boolean needRecover;
+    /** True while a proxy-only (SOCKS5, no system VPN) session runs. */
+    public static volatile boolean proxyOnly;
     /** Updated by the poller; a stale value means the service was killed. */
     public static volatile long lastTickAt;
 
@@ -165,6 +167,7 @@ public final class EngineService extends VpnService {
         cfgExitCountry = exitCountry;
         cfgTimeout = timeoutSec;
         cfgProxyOnly = proxyOnly;
+        EngineService.proxyOnly = proxyOnly;
         stopped = false;
         startForegroundWith(proxyOnly ? "代理模式 · " + SOCKS_ADDR : "正在连接…");
         if (engine != null || tun != null) {
@@ -518,6 +521,11 @@ public final class EngineService extends VpnService {
                             if ("connected".equals(state)) {
                                 running = true;
                             }
+                            uiPost(new Runnable() {
+                                public void run() {
+                                    MccxTileService.requestRefresh(EngineService.this);
+                                }
+                            });
                         }
                     } catch (Throwable ignored) {
                     }
@@ -620,6 +628,7 @@ public final class EngineService extends VpnService {
         stopped = true;
         running = false;
         state = "";
+        proxyOnly = false;
         needRecover = false;
         try {
             if (engine != null) {

@@ -1446,6 +1446,7 @@ public final class MainActivity extends Activity implements WarpTunnel.Listener 
         userDown = false;
         connectionFailed = false;
         recloseCount = 0;
+        HeadlessConnect.cancel();
         busy = true;
         exitInfo = "";
         retriedFixed = false;
@@ -2064,6 +2065,7 @@ public final class MainActivity extends Activity implements WarpTunnel.Listener 
 
     private void markReady() {
         connectStartAt = System.currentTimeMillis();
+        MccxTileService.requestRefresh(this);
         connectionReady = true;
         connectionFailed = false;
         startWatchdog();
@@ -2191,6 +2193,7 @@ public final class MainActivity extends Activity implements WarpTunnel.Listener 
         connectionFailed = false;
         stopWatchdog();
         busy = true;
+        MccxTileService.requestRefresh(this);
         render();
 
         // Stop everything, not just "ask the library nicely": a leftover engine
@@ -2636,7 +2639,9 @@ public final class MainActivity extends Activity implements WarpTunnel.Listener 
         ui.post(new Runnable() {
             public void run() {
                 busy = false;
+                EngineService.needRecover = false;
                 log("失败：" + message);
+                MccxTileService.requestRefresh(MainActivity.this);
                 render();
                 Toast.makeText(MainActivity.this, "连接失败：" + message, Toast.LENGTH_LONG).show();
             }

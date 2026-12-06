@@ -19,6 +19,7 @@ public final class HeadlessConnect {
     private static final String[] DNS = {"auto", "1.1.1.1", "8.8.8.8", "223.5.5.5", "119.29.29.29"};
 
     public static volatile String lastError = "";
+    public static volatile long lastErrorAt;
     public static volatile boolean connecting;
 
     private HeadlessConnect() {
@@ -32,16 +33,25 @@ public final class HeadlessConnect {
         }
     }
 
+    /** Cancel an in-flight connect and forget the last error. */
+    public static void cancel() {
+        connecting = false;
+        lastError = "";
+        lastErrorAt = 0;
+    }
+
     public static void connect(Context context) {
         if (connecting) {
             return;
         }
         connecting = true;
         lastError = "";
+        lastErrorAt = 0;
         final Context app = context.getApplicationContext();
         final SharedPreferences prefs = app.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
         if (prefs.getInt(MainActivity.KEY_ENGINE, 0) == 1) {
             startUpstream(app, prefs);
+            watchUpstream(app);
             return;
         }
         new Thread(new Runnable() {
@@ -57,9 +67,11 @@ public final class HeadlessConnect {
                     LogStore.append("快捷连接：隧道已建立 " + result.endpoint);
                 } catch (Throwable t) {
                     lastError = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+                    lastErrorAt = System.currentTimeMillis();
                     LogStore.append("快捷连接失败：" + lastError);
                 } finally {
                     connecting = false;
+                    MccxTileService.requestRefresh(app);
                 }
             }
         }, "headless-connect").start();
@@ -92,10 +104,46 @@ public final class HeadlessConnect {
             LogStore.append("快捷连接：上游引擎 " + PROTOS[protoIndex]);
         } catch (Throwable t) {
             lastError = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
-            LogStore.append("快捷连接失败：" + lastError);
-        } finally {
+            lastErrorAt = System.currentTimeMillis();
             connecting = false;
+            LogStore.append("快捷连接失败：" + lastError);
         }
+    }
+
+    /** The upstream engine connects asynchronously; hold "connecting" until it reports. */
+    private static void watchUpstream(final Context app) {
+        new Thread(new Runnable() {
+            public void run() {
+                long deadline = System.currentTimeMillis() + 45_000L;
+                while (System.currentTimeMillis() < deadline) {
+                    if (EngineService.connected()) {
+                        connecting = false;
+                        MccxTileService.requestRefresh(app);
+                        LogStore.append("快捷连接：上游引擎已连接");
+                        return;
+                    }
+                    if ("error".equals(EngineService.state)) {
+                        lastError = EngineService.message.isEmpty() ? "引擎连接失败" : EngineService.message;
+                        lastErrorAt = System.currentTimeMillis();
+                        connecting = false;
+                        MccxTileService.requestRefresh(app);
+                        return;
+                    }
+                    try {
+                        Thread.sleep(500);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+                if (!EngineService.running) {
+                    lastError = "引擎服务没有启动";
+                    lastErrorAt = System.currentTimeMillis();
+                }
+                connecting = false;
+                MccxTileService.requestRefresh(app);
+            }
+        }, "headless-watch").start();
     }
 
     private static int clamp(int index, int size) {

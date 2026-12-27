@@ -16,7 +16,12 @@ public final class ConfigExport {
     }
 
     public static String fileName(boolean clash) {
-        return clash ? "mccx-warp.yaml" : "mccx-warp.conf";
+        return clash ? "MccX-FlClash.yaml" : "MccX-WireGuard.conf";
+    }
+
+    /** MIME type used when the file is shared with other apps. */
+    public static String mime(boolean clash) {
+        return clash ? "application/yaml" : "text/plain";
     }
 
     /** The wg-quick profile the built-in engine just used. */
@@ -29,6 +34,17 @@ public final class ConfigExport {
 
     /** mihomo / Clash profile with one WireGuard proxy and a catch-all rule. */
     public static String clash(Warp.Result result) {
+        return clash(result, true);
+    }
+
+    /**
+     * Complete FlClash / Clash.Meta profile.
+     *
+     * <p>Deliberately has no {@code tun} section: FlClash owns its own TUN and
+     * would fail on our Android file-descriptor hand-off. The DNS block lets
+     * the WireGuard outbound resolve through Cloudflare.
+     */
+    public static String clash(Warp.Result result, boolean full) {
         if (result == null || result.account == null) {
             return "";
         }
@@ -45,7 +61,23 @@ public final class ConfigExport {
         }
 
         StringBuilder b = new StringBuilder();
-        b.append("# MccX 导出 · mihomo / Clash 客户端导入\n");
+        b.append("# MccX 导出 · FlClash / mihomo (Clash.Meta) 配置\n");
+        b.append("# 导入：FlClash → 配置 → 添加 → 文件 → 选择本文件\n");
+        if (full) {
+            b.append("mixed-port: 7890\n");
+            b.append("allow-lan: false\n");
+            b.append("mode: rule\n");
+            b.append("log-level: info\n");
+            b.append("ipv6: true\n");
+            b.append("dns:\n");
+            b.append("  enable: true\n");
+            b.append("  ipv6: true\n");
+            b.append("  enhanced-mode: fake-ip\n");
+            b.append("  fake-ip-range: 198.18.0.1/16\n");
+            b.append("  nameserver:\n");
+            b.append("    - 1.1.1.1\n");
+            b.append("    - 1.0.0.1\n");
+        }
         b.append("proxies:\n");
         b.append("  - name: MccX-WARP\n");
         b.append("    type: wireguard\n");
@@ -63,6 +95,10 @@ public final class ConfigExport {
         }
         b.append("    udp: true\n");
         b.append("    mtu: ").append(UpstreamDefaults.TUNNEL_MTU).append('\n');
+        b.append("    remote-dns-resolve: true\n");
+        b.append("    dns:\n");
+        b.append("      - 1.1.1.1\n");
+        b.append("      - 1.0.0.1\n");
         b.append('\n');
         b.append("proxy-groups:\n");
         b.append("  - name: PROXY\n");

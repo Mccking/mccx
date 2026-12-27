@@ -8,15 +8,20 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.ContentValues;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.Typeface;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.net.Uri;
 import android.net.VpnService;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.provider.Settings;
+import android.provider.MediaStore;
 import android.os.Looper;
 import android.util.TypedValue;
 import android.view.View;
@@ -34,7 +39,9 @@ import android.widget.Toast;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.util.concurrent.TimeUnit;
 
 import com.wireguard.android.backend.Tunnel;
@@ -1080,60 +1087,165 @@ public final class MainActivity extends Activity implements WarpTunnel.Listener 
             return;
         }
         final String endpoint = lastWgResult.endpoint;
+        final String[] items = {
+                "保存 FlClash / mihomo 配置（.yaml 文件）",
+                "保存 WireGuard 配置（.conf 文件）",
+                "复制 Clash YAML 到剪贴板"
+        };
         new AlertDialog.Builder(this)
-                .setTitle("导出配置")
-                .setMessage("当前优选端点：" + endpoint
-                        + "\n\n可以导出为 WireGuard 配置（任何 WG 客户端都能导入），"
-                        + "或 mihomo / Clash 配置。")
-                .setPositiveButton("WireGuard", new DialogInterface.OnClickListener() {
+                .setTitle("导出配置 · " + endpoint)
+                .setItems(items, new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface dialog, int which) {
-                        shareConfig(false);
-                    }
-                })
-                .setNeutralButton("Clash", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface dialog, int which) {
-                        shareConfig(true);
+                        if (which == 0) {
+                            exportFile(true);
+                        } else if (which == 1) {
+                            exportFile(false);
+                        } else {
+                            copyClashYaml();
+                        }
                     }
                 })
                 .setNegativeButton("取消", null)
                 .show();
     }
 
-    private void shareConfig(boolean clash) {
-        String body = clash
-                ? ConfigExport.clash(lastWgResult)
-                : ConfigExport.wireGuard(lastWgResult);
+    private void copyClashYaml() {
+        String yaml = ConfigExport.clash(lastWgResult);
+        if (yaml.isEmpty()) {
+            toast("配置为空，请重新连接后导出");
+            return;
+        }
+        try {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("MccX-FlClash.yaml", yaml));
+                toast("已复制 YAML，可在 FlClash 从剪贴板导入");
+                log("已复制 Clash YAML 到剪贴板");
+            }
+        } catch (Throwable t) {
+            toast("复制失败");
+        }
+    }
+
+    private void exportFile(final boolean clash) {
+        String body = clash ? ConfigExport.clash(lastWgResult) : ConfigExport.wireGuard(lastWgResult);
         if (body.isEmpty()) {
             toast("配置为空，请重新连接后导出");
             return;
         }
         String name = ConfigExport.fileName(clash);
-        String path = "";
+        String mime = ConfigExport.mime(clash);
+        // a shareable copy in cache/exports for the provider
         try {
-            java.io.File dir = getExternalFilesDir("export");
-            if (dir != null) {
-                if (!dir.exists() && !dir.mkdirs()) {
-                    dir = null;
-                }
+            File file = new File(ExportFileProvider.exportDir(this), name);
+            FileOutputStream out = new FileOutputStream(file);
+            try {
+                out.write(body.getBytes("UTF-8"));
+            } finally {
+                out.close();
             }
-            if (dir != null) {
-                java.io.File file = new java.io.File(dir, name);
-                java.io.FileWriter writer = new java.io.FileWriter(file);
-                try {
-                    writer.write(body);
-                } finally {
-                    writer.close();
-                }
-                path = file.getAbsolutePath();
-            }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
-        log("已导出 " + name + (path.isEmpty() ? "" : " → " + path));
-        Intent intent = new Intent(Intent.ACTION_SEND);
-        intent.setType("text/plain");
-        intent.putExtra(Intent.EXTRA_SUBJECT, name);
-        intent.putExtra(Intent.EXTRA_TEXT, body);
-        startActivity(Intent.createChooser(intent, "分享 " + name));
+        String saved = saveToDownloads(name, mime, body);
+        log("已导出 " + name + (saved.isEmpty() ? "" : " → " + saved));
+        String message = (saved.isEmpty() ? "已生成文件（未能写入下载目录，可用「分享文件」发送）"
+                : "已保存到：" + saved)
+                + (clash ? "\n\n导入 FlClash：配置 → 添加 → 文件 → 选择该 .yaml 文件。" : "\n\n可导入任意 WireGuard 客户端。");
+        new AlertDialog.Builder(this)
+                .setTitle("导出成功")
+                .setMessage(message)
+                .setPositiveButton(clash ? "打开 FlClash" : "分享文件", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (clash) {
+                            openFlClash();
+                        } else {
+                            shareExportFile(ConfigExport.fileName(false), ConfigExport.mime(false));
+                        }
+                    }
+                })
+                .setNeutralButton("分享文件", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        shareExportFile(ConfigExport.fileName(clash), ConfigExport.mime(clash));
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void openFlClash() {
+        try {
+            Intent launch = getPackageManager().getLaunchIntentForPackage("com.follow.clash");
+            if (launch == null) {
+                toast("未安装 FlClash");
+                return;
+            }
+            startActivity(launch);
+        } catch (Throwable t) {
+            toast("无法打开 FlClash");
+        }
+    }
+
+    private void shareExportFile(String name, String mime) {
+        try {
+            Uri uri = ExportFileProvider.uriFor(this, name);
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType(mime);
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.putExtra(Intent.EXTRA_SUBJECT, name);
+            send.setClipData(ClipData.newRawUri(name, uri));
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(send, "分享 " + name));
+        } catch (Throwable t) {
+            toast("分享失败：" + t.getMessage());
+        }
+    }
+
+    /**
+     * Writes the profile where the system file picker (and FlClash) can see it:
+     * Download/MccX on Android 10+, public Download on older releases.
+     */
+    private String saveToDownloads(String name, String mime, String body) {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, name);
+                values.put(MediaStore.Downloads.MIME_TYPE, mime);
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/MccX");
+                values.put(MediaStore.Downloads.IS_PENDING, 1);
+                Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) {
+                    return "";
+                }
+                OutputStream out = getContentResolver().openOutputStream(uri);
+                if (out == null) {
+                    return "";
+                }
+                try {
+                    out.write(body.getBytes("UTF-8"));
+                } finally {
+                    out.close();
+                }
+                values.clear();
+                values.put(MediaStore.Downloads.IS_PENDING, 0);
+                getContentResolver().update(uri, values, null, null);
+                return "下载/MccX/" + name;
+            }
+            File dir = new File(Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS), "MccX");
+            if (!dir.exists() && !dir.mkdirs()) {
+                return "";
+            }
+            File file = new File(dir, name);
+            FileOutputStream out = new FileOutputStream(file);
+            try {
+                out.write(body.getBytes("UTF-8"));
+            } finally {
+                out.close();
+            }
+            return file.getAbsolutePath();
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     /** Real requests through the tunnel: exit IP, reachability and round trips. */
@@ -2771,8 +2883,6 @@ public final class MainActivity extends Activity implements WarpTunnel.Listener 
                 getResources().getDisplayMetrics());
     }
 }
-
-
 
 
 

@@ -9,6 +9,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Only for saving exported profiles into Download on Android 8/9. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <application
         android:label="MccX"
@@ -90,9 +94,15 @@
             </intent-filter>
         </service>
 
+        <!-- Read-only share target for exported profiles (FlClash, file managers). -->
+        <provider
+            android:name="com.xehn.warp.ExportFileProvider"
+            android:authorities="com.xehn.warp.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
     </application>
 </manifest>
-
 
 
 

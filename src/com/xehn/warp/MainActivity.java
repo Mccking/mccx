@@ -60,6 +60,7 @@ public final class MainActivity extends Activity implements WarpTunnel.Listener 
     static final String KEY_ENDPOINT_CACHE = "endpoint_cache";
     static final String KEY_AUTO_CHOICE = "auto_choice";
     static final String KEY_PROXY_ONLY = "proxy_only";
+    static final String KEY_SPLIT_APPS = "split_apps";
     static final String KEY_PORT = "port_index";
     private static final String KEY_MASQUE = "masque_account";
     private static final String KEY_MASQUE_ENDPOINT = "masque_endpoint";
@@ -110,6 +111,7 @@ public final class MainActivity extends Activity implements WarpTunnel.Listener 
     private TextView chipUptime;
     private long connectStartAt;
     private TextView autoValue;
+    private TextView splitValue;
     private TextView planValue;
     private Switch proxySwitch;
     private volatile boolean autoTuning;
@@ -543,6 +545,22 @@ public final class MainActivity extends Activity implements WarpTunnel.Listener 
         policySpinner.setAdapter(spinnerAdapter(new String[]{"全局", "绕过大陆", "黑名单"}));
         policySpinner.setSelection(prefs().getInt(KEY_POLICY, 0));
         card.addView(settingsRow("分流", policySpinner));
+        card.addView(divider());
+
+        // Per-app bypass: the VpnService builder can exclude packages from the
+        // tunnel, which is what banking / domestic apps usually need. The
+        // built-in WireGuard backend does not expose this, hence upstream only.
+        splitValue = new TextView(this);
+        splitValue.setText(splitText());
+        splitValue.setTextColor(C_ACCENT);
+        splitValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        splitValue.setPadding(0, dp(4), 0, dp(4));
+        splitValue.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                showSplitDialog();
+            }
+        });
+        card.addView(settingsRow("分应用直连", splitValue));
         card.addView(divider());
 
         exitValue = new TextView(this);
@@ -1440,6 +1458,90 @@ public final class MainActivity extends Activity implements WarpTunnel.Listener 
         }
         log("已清除自动优选配置");
         toast("已清除");
+    }
+
+    private String splitText() {
+        String raw = prefs().getString(KEY_SPLIT_APPS, "");
+        if (raw.isEmpty()) {
+            return "全部走隧道";
+        }
+        int count = 0;
+        for (String part : raw.split(",")) {
+            if (!part.trim().isEmpty()) {
+                count++;
+            }
+        }
+        return count + " 个应用直连";
+    }
+
+    /** Pick the apps that should bypass the tunnel (upstream engine only). */
+    private void showSplitDialog() {
+        if (isTunnelUp()) {
+            toast("请先断开连接，再调整分应用");
+            return;
+        }
+        final java.util.List<String> packages = new java.util.ArrayList<String>();
+        final java.util.List<String> labels = new java.util.ArrayList<String>();
+        try {
+            Intent main = new Intent(Intent.ACTION_MAIN);
+            main.addCategory(Intent.CATEGORY_LAUNCHER);
+            java.util.List<android.content.pm.ResolveInfo> resolved =
+                    getPackageManager().queryIntentActivities(main, 0);
+            java.util.Map<String, String> seen = new java.util.TreeMap<String, String>();
+            for (android.content.pm.ResolveInfo info : resolved) {
+                String pkg = info.activityInfo.packageName;
+                if (getPackageName().equals(pkg) || seen.containsKey(pkg)) {
+                    continue;
+                }
+                String label = String.valueOf(info.loadLabel(getPackageManager()));
+                seen.put(label + "\u0000" + pkg, pkg);
+            }
+            for (java.util.Map.Entry<String, String> entry : seen.entrySet()) {
+                String key = entry.getKey();
+                int nul = key.indexOf('\u0000');
+                labels.add(key.substring(0, nul));
+                packages.add(entry.getValue());
+            }
+        } catch (Throwable ignored) {
+        }
+        if (packages.isEmpty()) {
+            toast("没有读取到应用列表");
+            return;
+        }
+        final boolean[] checked = new boolean[packages.size()];
+        String raw = prefs().getString(KEY_SPLIT_APPS, "");
+        for (int i = 0; i < packages.size(); i++) {
+            checked[i] = raw.contains(packages.get(i));
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("分应用直连（仅上游引擎）")
+                .setMultiChoiceItems(labels.toArray(new String[0]), checked,
+                        new DialogInterface.OnMultiChoiceClickListener() {
+                            public void onClick(DialogInterface dialog, int which, boolean isChecked) {
+                                checked[which] = isChecked;
+                            }
+                        })
+                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        StringBuilder csv = new StringBuilder();
+                        int count = 0;
+                        for (int i = 0; i < packages.size(); i++) {
+                            if (checked[i]) {
+                                if (csv.length() > 0) {
+                                    csv.append(',');
+                                }
+                                csv.append(packages.get(i));
+                                count++;
+                            }
+                        }
+                        prefs().edit().putString(KEY_SPLIT_APPS, csv.toString()).apply();
+                        splitValue.setText(splitText());
+                        log("分应用直连：" + count + " 个应用（重新连接后生效）");
+                        toast(count == 0 ? "已恢复全部走隧道" : "已保存 " + count + " 个应用");
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private void startConnect() {
@@ -2669,8 +2771,6 @@ public final class MainActivity extends Activity implements WarpTunnel.Listener 
                 getResources().getDisplayMetrics());
     }
 }
-
-
 
 
 

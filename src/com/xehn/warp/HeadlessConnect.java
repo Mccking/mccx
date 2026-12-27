@@ -1,8 +1,10 @@
 package com.xehn.warp;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.VpnService;
+import android.os.Build;
 
 /**
  * Connect path used by the quick-settings tile: no activity, no UI.
@@ -54,27 +56,47 @@ public final class HeadlessConnect {
             watchUpstream(app);
             return;
         }
-        new Thread(new Runnable() {
-            public void run() {
-                try {
-                    Warp.Account existing = Warp.Account.fromJson(prefs.getString(MainActivity.KEY_ACCOUNT, ""));
-                    int portIndex = prefs.getInt(MainActivity.KEY_PORT, 2);
-                    int port = MainActivity.PORTS[Math.max(0, Math.min(portIndex, MainActivity.PORTS.length - 1))];
-                    Warp.Result result = Warp.generate("wg", port, true, existing, LOGGER);
-                    prefs.edit().putString(MainActivity.KEY_ACCOUNT, result.account.toJson()).apply();
-                    TunnelManager.attach(app, null);
-                    TunnelManager.up(result.config);
-                    LogStore.append("快捷连接：隧道已建立 " + result.endpoint);
-                } catch (Throwable t) {
-                    lastError = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
-                    lastErrorAt = System.currentTimeMillis();
-                    LogStore.append("快捷连接失败：" + lastError);
-                } finally {
-                    connecting = false;
-                    MccxTileService.requestRefresh(app);
-                }
+        // Built-in WireGuard runs inside a foreground service; the scan can take
+        // seconds and a background thread would lose the right to start the VPN.
+        try {
+            WgConnectService.start(app);
+        } catch (Throwable t) {
+            connecting = false;
+            lastError = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+            lastErrorAt = System.currentTimeMillis();
+            MccxTileService.requestRefresh(app);
+        }
+    }
+
+    /** Stop whichever engine is up, including an in-flight connect. */
+    public static void stopAll(Context context) {
+        final Context app = context.getApplicationContext();
+        cancel();
+        try {
+            context.stopService(new Intent(context, WgConnectService.class));
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (EngineService.running) {
+                EngineService.stop(context);
             }
-        }, "headless-connect").start();
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (TunnelManager.isUp()) {
+                new Thread(new Runnable() {
+                    public void run() {
+                        try {
+                            TunnelManager.down();
+                        } catch (Throwable ignored) {
+                        }
+                        MccxTileService.requestRefresh(app);
+                    }
+                }, "headless-down").start();
+            }
+        } catch (Throwable ignored) {
+        }
+        MccxTileService.requestRefresh(app);
     }
 
     private static void startUpstream(Context context, SharedPreferences prefs) {
@@ -150,9 +172,4 @@ public final class HeadlessConnect {
         return index < 0 || index >= size ? 0 : index;
     }
 
-    private static final Warp.Log LOGGER = new Warp.Log() {
-        public void log(String line) {
-            LogStore.append(line);
-        }
-    };
 }

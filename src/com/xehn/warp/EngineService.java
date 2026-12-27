@@ -227,6 +227,7 @@ public final class EngineService extends VpnService {
                     } catch (Throwable ignored) {
                     }
                 }
+                applySplitApps(builder);
                 builder.setBlocking(true);
                 tun = builder.establish();
                 if (tun == null) {
@@ -293,6 +294,7 @@ public final class EngineService extends VpnService {
                     }
                 }
             }
+            applySplitApps(builder);
             builder.setBlocking(true);
             ParcelFileDescriptor descriptor = builder.establish();
             if (descriptor == null) {
@@ -325,6 +327,33 @@ public final class EngineService extends VpnService {
             out.add("1.1.1.1");
         }
         return out;
+    }
+
+    /**
+     * Packages chosen in the settings bypass the tunnel entirely. Missing
+     * packages are skipped: an uninstalled app must never block the connect.
+     */
+    private void applySplitApps(Builder builder) {
+        String raw = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
+                .getString(MainActivity.KEY_SPLIT_APPS, "");
+        if (raw == null || raw.isEmpty()) {
+            return;
+        }
+        int applied = 0;
+        for (String part : raw.split(",")) {
+            String pkg = part.trim();
+            if (pkg.isEmpty()) {
+                continue;
+            }
+            try {
+                builder.addDisallowedApplication(pkg);
+                applied++;
+            } catch (Throwable ignored) {
+            }
+        }
+        if (applied > 0) {
+            remember("分应用直连：" + applied + " 个应用不走隧道");
+        }
     }
 
     /**
@@ -672,7 +701,14 @@ public final class EngineService extends VpnService {
                 .putExtra(EXTRA_EXIT_COUNTRY, exitCountry)
                 .putExtra(EXTRA_TIMEOUT, timeoutSec)
                 .putExtra(EXTRA_PROXY_ONLY, proxyOnly);
-        context.startService(intent);
+        // Action.Start always reaches startForegroundWith() before anything can
+        // block, so the foreground-service entry point is safe here and is the
+        // only way to start reliably when the app is not in the foreground.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.startForegroundService(intent);
+        } else {
+            context.startService(intent);
+        }
     }
 
     /** Fetches the current VPN Gate node list (blocking; call off the UI thread). */
@@ -724,7 +760,4 @@ public final class EngineService extends VpnService {
         context.startService(new Intent(context, EngineService.class).setAction(ACTION_STOP));
     }
 }
-
-
-
 

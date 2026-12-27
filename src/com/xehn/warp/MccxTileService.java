@@ -45,25 +45,16 @@ public final class MccxTileService extends TileService {
 
     @Override
     public void onClick() {
-        if (isConnected() || isConnecting()) {
-            // One tap while connected or connecting means "stop".
-            stopEverything();
-            refreshTile();
-            scheduleRefreshes();
-            return;
-        }
-        if (HeadlessConnect.consentGranted(this)) {
-            HeadlessConnect.connect(this);
-            refreshTile();
-            scheduleRefreshes();
-            return;
-        }
-        // Only the very first run needs the activity, for the consent dialog.
-        Intent intent = new Intent(this, MainActivity.class)
-                .setAction(MainActivity.ACTION_CONNECT)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        // Android 12+ gives a tile tap no foreground-service exemption, so the
+        // work is handed to a translucent trampoline activity: it is a real
+        // foreground context for the instant needed to start the service and
+        // finishes without drawing anything.
+        Intent intent = new Intent(this, TileTrampolineActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_NO_ANIMATION);
         collapseTo(intent);
         refreshTile();
+        scheduleRefreshes();
     }
 
     private void scheduleRefreshes() {

@@ -33,6 +33,23 @@
             </intent-filter>
         </activity>
 
+        <!-- Invisible trampoline used by the Quick Settings tile. Android 12+
+             forbids starting a foreground service from the background, and a
+             tile tap is not an exemption; a translucent activity is. -->
+        <activity
+            android:name="com.xehn.warp.TileTrampolineActivity"
+            android:exported="false"
+            android:theme="@style/TileTrampolineTheme"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:launchMode="singleInstance" />
+
+        <!-- Foreground connect helper for the built-in WireGuard engine. -->
+        <service
+            android:name="com.xehn.warp.WgConnectService"
+            android:exported="false" />
+
         <!-- The WireGuard backend's VpnService: TUN creation, routes, DNS and
              socket protection all live behind this entry point. -->
         <service
@@ -60,17 +77,6 @@
             android:name="com.xehn.warp.InstallReceiver"
             android:exported="false" />
 
-        <!-- mihomo engine: its own VpnService because it owns the TUN setup and
-             the descriptor hand-off to the launcher process. -->
-        <service
-            android:name="com.xehn.warp.MihomoVpnService"
-            android:exported="false"
-            android:permission="android.permission.BIND_VPN_SERVICE">
-            <intent-filter>
-                <action android:name="android.net.VpnService" />
-            </intent-filter>
-        </service>
-
         <!-- Control-center / quick-settings tile: one tap connects or
              disconnects. Required by BIND_QUICK_SETTINGS_TILE. -->
         <service
@@ -86,7 +92,6 @@
 
     </application>
 </manifest>
-
 
 
 
